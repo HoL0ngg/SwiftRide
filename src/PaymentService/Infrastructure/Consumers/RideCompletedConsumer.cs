@@ -177,16 +177,40 @@ public sealed class RideCompletedConsumer : IConsumer<RideCompletedV1>
                     message.EventId, inboxEntry.LastError);
             }
 
-            // 2. Call ProcessPaymentUseCase
-            var method = Enum.TryParse<PaymentMethod>(message.PaymentMethod, true, out var parsedMethod)
-                ? parsedMethod
-                : PaymentMethod.Card;
-
-            if (!string.Equals(method.ToString(), message.PaymentMethod, StringComparison.OrdinalIgnoreCase))
+            // 2. Validate PaymentMethod (no silent fallback - an unknown method is a permanent failure)
+            if (!TryParsePaymentMethod(message.PaymentMethod, out var method))
             {
+                var errorMessage = $"Unsupported PaymentMethod '{message.PaymentMethod}'.";
+                inboxEntry!.LastError = errorMessage;
+
+                _logger.LogError(
+                    "[PERMANENT] Unknown PaymentMethod '{RawPaymentMethod}' for trip {TripId}, PaymentKey={PaymentKey}. Emitting PaymentFailedV1 (no retry).",
+                    message.PaymentMethod, message.TripId, message.PaymentIdempotencyKey);
+
+                var invalidMethodEvent = new PaymentFailedV1(
+                    EventId: Guid.NewGuid(),
+                    PaymentId: null,
+                    TripId: message.TripId,
+                    PaymentKey: message.PaymentIdempotencyKey,
+                    FailureCode: "invalid_payment_method",
+                    IsPermanent: true,
+                    SafeErrorMessage: "The payment method is not supported.",
+                    OccurredAtUtc: DateTimeOffset.UtcNow,
+                    CorrelationId: message.CorrelationId,
+                    CausationId: message.EventId);
+
+                _eventWriter.Add(invalidMethodEvent);
+
                 _logger.LogWarning(
-                    "[PAYMENT] Unknown PaymentMethod '{RawPaymentMethod}' for trip {TripId}. Falling back to {FallbackMethod}.",
-                    message.PaymentMethod, message.TripId, method);
+                    "[OUTBOX] Staged {EventType} {NewEventId} for trip {TripId} (FailureCode=invalid_payment_method, IsPermanent=true).",
+                    nameof(PaymentFailedV1), invalidMethodEvent.EventId, message.TripId);
+
+                inboxEntry!.ProcessedAtUtc = DateTimeOffset.UtcNow;
+                AttachInboxIfDetached(inboxEntry);
+                await _dbContext.SaveChangesAsync(context.CancellationToken);
+
+                _logger.LogInformation("[PROCESSED] {EventId} marked processed (invalid payment method).", message.EventId);
+                return;
             }
 
             var input = new ProcessPaymentInput(
@@ -420,7 +444,21 @@ public sealed class RideCompletedConsumer : IConsumer<RideCompletedV1>
                 message.EventId, message.TripId, result.Payment.Status);
         }
     }
+    private static bool TryParsePaymentMethod(string? raw, out PaymentMethod method)
+    {
+        method = default;
 
+        if (string.IsNullOrWhiteSpace(raw))
+            return false;
+            
+        var value = raw.Trim();
+
+        if (char.IsDigit(value[0]) || value[0] == '-' || value[0] == '+')
+            return false;
+
+        return Enum.TryParse(value, ignoreCase: true, out method)
+               && Enum.IsDefined(typeof(PaymentMethod), method);
+    }
     private void AttachInboxIfDetached(PaymentInboxRecord entry)
     {
         if (_dbContext.Entry(entry).State == EntityState.Detached)
