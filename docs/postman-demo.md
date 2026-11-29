@@ -62,6 +62,7 @@ Tên request trong Demo phải duy nhất vì polling dùng `setNextRequest(pm.i
 | `08 Payment timeout...` | Mock gateway trả lỗi tạm thời; Trip giữ `PaymentPending`; consumer retry có giới hạn | `RideCompleted`; xem retry/log/error queue; không yêu cầu có `PaymentFailed` ngay |
 | `09 Driver rejects...` | Chỉ một tài xế; từ chối rồi không còn người thay thế → `Failed`, không cần chờ vượt k | `DriverMatchRequested`, `DriverMatchFailed` sau lần từ chối |
 | `10 Invalid requests...` | Thiếu idempotency key, tọa độ sai, mock outcome sai → `400`; rider cập nhật driver → `403`; chuyến không tồn tại → `404` | Request bị từ chối trước khi phát event |
+| `11 Night pricing...` | Cùng một tuyến, tạo chuyến `mode=standard` → `Quoted` → hủy; tạo lại với `mode=night` → `Quoted`. Kiểm tra `pricingMode`, giá đêm lớn hơn giá thường và ≈ giá thường × `NightMultiplier` (1.2, sai số làm tròn ≤ 2 VND) | Hai cặp `QuoteRequested`/`QuoteReady`; `mode` trong `QuoteRequestedV1` là `standard` rồi `night` |
 
 Collection dùng rider/driver mới theo UUID cho mỗi folder. Tọa độ demo ở kinh độ −140 và các vĩ độ riêng, cách xa seed TP.HCM để kiểm soát kết quả; folder không có tài xế dùng vĩ độ 20. Không tắt tài xế hiện có. Chạy tuần tự, không chạy hai lần cùng một folder đồng thời. Nếu database có tài xế khác tại chính vùng demo, kết quả có thể khác; dùng database demo riêng để cô lập hoàn toàn.
 
